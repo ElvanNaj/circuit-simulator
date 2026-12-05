@@ -36,6 +36,7 @@ import { ScopePanel } from './ScopePanel';
 import { EditDialog } from './EditDialog';
 import { ComponentPalette } from './ComponentPalette';
 import { ShortcutsDialog } from './ShortcutsDialog';
+import { McpDialog } from './McpDialog';
 import { Button } from '@/components/ui/button';
 import { Slider } from '@/components/ui/slider';
 import {
@@ -56,7 +57,7 @@ import {
   Play, Pause, RotateCcw, Undo2, Trash2, ZoomIn, ZoomOut, Crosshair, Eye,
   Save, FolderOpen, Activity, Monitor, Search, Keyboard, Maximize2, Redo2,
   Gauge, Power, SlidersHorizontal, PanelLeftClose, PanelLeftOpen,
-  Sun, Moon, Palette,
+  Sun, Moon, Palette, Bot,
 } from 'lucide-react';
 
 const GRID = 20;
@@ -656,6 +657,7 @@ export function CircuitSimulator() {
     }
   });
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [mcpOpen, setMcpOpen] = useState(false);
   const [showValues, setShowValues] = useState(true);
   const [flowAnim, setFlowAnim] = useState(() => {
     if (typeof window === 'undefined') return true;
@@ -2686,6 +2688,16 @@ export function CircuitSimulator() {
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
+        <Button
+          size="sm"
+          variant="outline"
+          className="h-8 gap-1.5"
+          title="MCP / AI agent integration"
+          onClick={() => setMcpOpen(true)}
+        >
+          <Bot size={14} className="text-brand" />
+          MCP
+        </Button>
         <div className="flex items-center gap-2 px-2">
           <span className="text-[11px] text-muted-foreground">Speed</span>
           <Slider
@@ -2949,6 +2961,7 @@ export function CircuitSimulator() {
       {/* quick component palette + shortcut help */}
       <ComponentPalette open={paletteOpen} onOpenChange={setPaletteOpen} onPick={pickComponent} />
       <ShortcutsDialog open={shortcutsOpen} onOpenChange={setShortcutsOpen} />
+      <McpDialog open={mcpOpen} onOpenChange={setMcpOpen} />
 
       {/* scope add button for selection */}
       {selectedElm && !editOpen && !isProbeType(selectedElm.type) && (
