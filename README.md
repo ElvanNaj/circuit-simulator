@@ -20,6 +20,31 @@ built with a **Rust → WebAssembly engine** and a **Next.js + React** frontend.
 - **Quick add (P)**, shortcut cheat-sheet (**?**), collapsible sidebar (**[**), 9 circuit presets.
 - **Persistence**: `localStorage` autosave + `.circuit.json` export/import (Ctrl+S / Ctrl+O, drag-and-drop).
 
+## MCP (for AI agents)
+
+CircuitSim includes a dependency-free MCP stdio server so an AI agent can list components, build/validate `.circuit.json` files, and run headless WASM simulations.
+
+```bash
+npm run mcp
+# or
+node source/scripts/circuit-mcp.mjs
+```
+
+MCP client config example:
+
+```json
+{
+  "mcpServers": {
+    "circuit-sim": {
+      "command": "node",
+      "args": ["/absolute/path/to/circuit-simulator/source/scripts/circuit-mcp.mjs"]
+    }
+  }
+}
+```
+
+The repo also includes an OpenCode skill at `.opencode/skills/circuit-sim/SKILL.md`.
+
 ## Running
 
 Requires **Node.js 20 LTS** or newer.

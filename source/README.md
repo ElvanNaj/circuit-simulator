@@ -55,6 +55,18 @@ scripts/
 docs/                      #   Dokumentasi teknis lengkap (markdown)
 ```
 
+## MCP (AI agent)
+
+Server MCP stdio tersedia untuk agen AI:
+
+```bash
+npm run mcp
+```
+
+Tools: `list_components`, `get_component`, `list_presets`, `get_preset`, `validate_circuit`, `create_circuit`, `simulate_circuit`.
+
+Skill OpenCode: `.opencode/skills/circuit-sim/SKILL.md`.
+
 ## Menjalankan
 
 ```bash
