@@ -491,14 +491,11 @@ function drawBjt(ctx: CanvasRenderingContext2D, posts: [number, number][], flags
     dTotal = Math.max(dist(b, c), 24);
   }
 
-  // Fixed-size body so stretching the posts only stretches the leads.
-  const r = Math.max(10, Math.min(15, dTotal * 0.5));
-  const circDist = Math.min(dTotal - 1, Math.max(r + 8, dTotal * 0.6));
-  const circleC: [number, number] = [b[0] + ux * circDist, b[1] + uy * circDist];
-  // Base bar sits inside the circle with a visible gap from the rim, so it
-  // reads as a bar instead of merging with the circle outline.
-  const barC: [number, number] = [circleC[0] - ux * r * 0.5, circleC[1] - uy * r * 0.5];
-  const barHalf = r * 0.62;
+  // Classic three-lead symbol: no circle. The base bar is fixed-size, so
+  // stretching the posts only stretches the leads.
+  const barDist = Math.max(6, Math.min(dTotal - 2, dTotal * 0.45));
+  const barHalf = Math.max(8, Math.min(13, dTotal * 0.3));
+  const barC: [number, number] = [b[0] + ux * barDist, b[1] + uy * barDist];
 
   // Assign bar ends by perpendicular projection so the C/E leads never cross.
   const sc = (c[0] - barC[0]) * px + (c[1] - barC[1]) * py;
@@ -507,26 +504,17 @@ function drawBjt(ctx: CanvasRenderingContext2D, posts: [number, number][], flags
   const cEnd: [number, number] = [barC[0] + px * barHalf * side, barC[1] + py * barHalf * side];
   const eEnd: [number, number] = [barC[0] - px * barHalf * side, barC[1] - py * barHalf * side];
 
-  // Leads first; the body fill clips them cleanly.
+  // Base lead, base bar, then the two angled leads to the posts.
   line(ctx, b, barC);
+  line(ctx, cEnd, eEnd);
   line(ctx, cEnd, c);
   line(ctx, eEnd, e);
-
-  // Circle body.
-  ctx.save();
-  ctx.fillStyle = palette.body;
-  ctx.beginPath(); ctx.arc(circleC[0], circleC[1], r, 0, Math.PI * 2); ctx.fill();
-  ctx.restore();
-  ctx.beginPath(); ctx.arc(circleC[0], circleC[1], r, 0, Math.PI * 2); ctx.stroke();
-
-  // Base bar is drawn after the fill, otherwise the fill hides it.
-  line(ctx, cEnd, eEnd);
 
   // Emitter arrow: NPN points outward toward the emitter post, PNP inward.
   const eDir = norm(eEnd, e);
   const midPt: [number, number] = [
-    eEnd[0] + (e[0] - eEnd[0]) * 0.55,
-    eEnd[1] + (e[1] - eEnd[1]) * 0.55,
+    eEnd[0] + (e[0] - eEnd[0]) * 0.6,
+    eEnd[1] + (e[1] - eEnd[1]) * 0.6,
   ];
   const sign = (flags & F_PNP) !== 0 ? -1 : 1;
   arrowHead(ctx, midPt, [eDir[0] * sign, eDir[1] * sign], 5.2);
@@ -845,24 +833,24 @@ function drawTransformer(ctx: CanvasRenderingContext2D, posts: [number, number][
     // A CT primary is a single straight conductor through the core.
     line(ctx, priA, priB);
     const am = mid(priA, priB);
-    const ah = 6;
-    line(ctx, [am[0] - ux * ah + px * ah * 0.6, am[1] - uy * ah + py * ah * 0.6], am);
-    line(ctx, [am[0] - ux * ah - px * ah * 0.6, am[1] - uy * ah - py * ah * 0.6], am);
+    arrowHead(ctx, am, [ux, uy], 5);
   } else {
     drawCoil(priA, priB, -side * 8);
   }
   drawCoil(secA, secB, side * 8);
 
-  // Two core lines between the windings, parallel to the winding axis offset.
-  const gap = 4;
-  const c0: [number, number] = [priA[0] + px * side * gap, priA[1] + py * side * gap];
-  const c1: [number, number] = [secA[0] - px * side * gap, secA[1] - py * side * gap];
-  const d0: [number, number] = [priB[0] + px * side * gap, priB[1] + py * side * gap];
-  const d1: [number, number] = [secB[0] - px * side * gap, secB[1] - py * side * gap];
-  const off = Math.min(5, L * 0.08);
-  line(ctx, c0, c1); line(ctx, d0, d1);
-  line(ctx, [c0[0] + ux * off, c0[1] + uy * off], [c1[0] + ux * off, c1[1] + uy * off]);
-  line(ctx, [d0[0] + ux * off, d0[1] + uy * off], [d1[0] + ux * off, d1[1] + uy * off]);
+  // Two thin core lines run parallel to the windings, close together in the
+  // middle of the gap. (Drawing them across the axis produced stray bars.)
+  const nx = px * side, ny = py * side; // primary → secondary
+  const gap = Math.max(Math.abs(sep), 24);
+  for (const f of [0.46, 0.54]) {
+    const ox = nx * gap * f, oy = ny * gap * f;
+    line(
+      ctx,
+      [priA[0] + ox, priA[1] + oy],
+      [priB[0] + ox, priB[1] + oy]
+    );
+  }
 }
 
 // ---------------- sources & single-post ----------------
@@ -1181,13 +1169,21 @@ export function elementLabels(
       break;
     }
     case T.TRANSFORMER: {
-      const m = mid(a, b);
-      if ((flags & F_CT) !== 0 && posts[2]) {
-        const c = mid(a, posts[2]);
-        const [ux, uy] = norm(a, posts[2]);
-        push('CT', c[0] - uy * 15, c[1] + ux * 15, baseColor, FONT_SMALL, 'center', false);
+      if (!posts[2] || !posts[3]) break;
+      const c0 = mid(a, posts[2]);
+      const [ux, uy] = norm(a, posts[2]);
+      const px = -uy, py = ux;
+      const sep = (b[0] - a[0]) * px + (b[1] - a[1]) * py;
+      const side = sep >= 0 ? 1 : -1;
+      if ((flags & F_CT) !== 0) {
+        // "CT" sits outside the primary, away from the secondary winding.
+        push('CT', c0[0] - px * side * 22, c0[1] - py * side * 22, baseColor, FONT_SMALL, 'center', false);
       }
-      if (showValues) push(`1:${params[1] ?? 1}`, m[0], m[1], palette.value);
+      if (showValues) {
+        // Ratio label above the top of the windings so it never overlaps the core.
+        const top = mid(a, b);
+        push(`1:${params[1] ?? 1}`, top[0] - ux * 16, top[1] - uy * 16, palette.value);
+      }
       break;
     }
     case T.VOLTAGE: {
