@@ -318,39 +318,67 @@ function drawCircleMeter(ctx: CanvasRenderingContext2D, a: [number, number], b: 
 
 function drawDiode(ctx: CanvasRenderingContext2D, a: [number, number], b: [number, number], kind: 'diode' | 'led' | 'zener', on: boolean) {
   const L = dist(a, b);
+  if (L < 1) return;
   const [ux, uy] = norm(a, b);
   const px = -uy, py = ux;
-  const h = Math.min(9, L * 0.2);
   const m = mid(a, b);
-  const bar: [number, number] = [m[0] + ux * h * 0.6, m[1] + uy * h * 0.6];
-  const tip: [number, number] = [m[0] + ux * h * 0.6, m[1] + uy * h * 0.6];
-  line(ctx, a, [m[0] - ux * h, m[1] - uy * h]);
-  line(ctx, bar, b);
-  // triangle
+  // Fixed-size body; long posts only stretch the leads.
+  const h = Math.min(11, L * 0.3);
+  const baseC: [number, number] = [m[0] - ux * h * 0.45, m[1] - uy * h * 0.45];
+  const tip: [number, number] = [m[0] + ux * h * 0.55, m[1] + uy * h * 0.55];
+
+  line(ctx, a, baseC);
+  line(ctx, tip, b);
+
+  // Filled triangle: anode side is the wide base, cathode the tip.
   ctx.beginPath();
-  ctx.moveTo(m[0] - ux * h + px * h, m[1] - uy * h + py * h);
-  ctx.lineTo(m[0] - ux * h - px * h, m[1] - uy * h - py * h);
+  ctx.moveTo(baseC[0] + px * h, baseC[1] + py * h);
+  ctx.lineTo(baseC[0] - px * h, baseC[1] - py * h);
   ctx.lineTo(tip[0], tip[1]);
   ctx.closePath();
   ctx.fill();
-  // bar
-  const bl = h;
-  line(ctx, [bar[0] + px * bl, bar[1] + py * bl], [bar[0] - px * bl, bar[1] - py * bl]);
+
+  // Cathode bar.
+  const bl = h * 0.95;
+  line(ctx, [tip[0] + px * bl, tip[1] + py * bl], [tip[0] - px * bl, tip[1] - py * bl]);
+
   if (kind === 'zener') {
-    line(ctx, [bar[0] + px * bl, bar[1] + py * bl], [bar[0] + px * (bl - 4) + ux * 4, bar[1] + py * (bl - 4) + uy * 4]);
-    line(ctx, [bar[0] - px * bl, bar[1] - py * bl], [bar[0] - px * (bl - 4) - ux * 4, bar[1] - py * (bl - 4) - uy * 4]);
+    const hook = h * 0.5;
+    line(
+      ctx,
+      [tip[0] + px * bl, tip[1] + py * bl],
+      [tip[0] + px * bl + ux * hook, tip[1] + py * bl + uy * hook]
+    );
+    line(
+      ctx,
+      [tip[0] - px * bl, tip[1] - py * bl],
+      [tip[0] - px * bl - ux * hook, tip[1] - py * bl - uy * hook]
+    );
   }
+
   if (kind === 'led') {
     ctx.save();
     ctx.strokeStyle = on ? palette.accent : palette.hover;
-    ctx.lineWidth = 1.3;
-    for (const s of [-1, 1]) {
-      const bx = bar[0] + px * s * (h + 3) - ux * 2;
-      const by = bar[1] + py * s * (h + 3) - uy * 2;
+    ctx.fillStyle = on ? palette.accent : palette.hover;
+    ctx.lineWidth = 1.6;
+    // Two parallel emission arrows above the symbol, pointing away from the
+    // body at ~40°, like the standard LED symbol.
+    const ox2 = -px, oy2 = -py; // outward normal (above the body)
+    const dx = ux * 0.62 + ox2 * 0.78;
+    const dy = uy * 0.62 + oy2 * 0.78;
+    const dl = Math.hypot(dx, dy) || 1;
+    const nx = dx / dl, ny = dy / dl;
+    const len = h * 1.2;
+    for (const s of [0.1, 0.9]) {
+      const sx = tip[0] + ox2 * h * 1.0 + ux * h * s;
+      const sy = tip[1] + oy2 * h * 1.0 + uy * h * s;
+      const ex = sx + nx * len;
+      const ey = sy + ny * len;
       ctx.beginPath();
-      ctx.moveTo(bx, by);
-      ctx.lineTo(bx + ux * 5 + px * s * 3, by + uy * 5 + py * s * 3);
+      ctx.moveTo(sx, sy);
+      ctx.lineTo(ex, ey);
       ctx.stroke();
+      arrowHead(ctx, [ex, ey], [nx, ny], h * 0.48);
     }
     ctx.restore();
   }
@@ -383,9 +411,9 @@ function icGeometry(posts: [number, number][]): IcGeom | null {
   const dx = vy, dy = -vx;
   const cx = (p0[0] + p3[0]) / 2;
   const cy = (p0[1] + p3[1]) / 2;
-  const lead = 12;
-  const bodyLen = 52;
-  const halfH = Math.max(30, span / 2 + 10);
+  const lead = 16;
+  const bodyLen = 60;
+  const halfH = Math.max(34, span / 2 + 12);
   const sx = cx + dx * lead, sy = cy + dy * lead;
   return {
     cx, cy, dx, dy, vx, vy, sx, sy,
@@ -418,13 +446,31 @@ function drawGenericIc(ctx: CanvasRenderingContext2D, posts: [number, number][])
   for (let i = 0; i < 4; i++) {
     line(ctx, posts[i], [g.sx + g.vx * g.offsets[i], g.sy + g.vy * g.offsets[i]]);
   }
-  // Pin-1 marker just inside the body.
+  // Pin-1 marker: a dot near the pin-1 corner, offset along the pin line so it
+  // never collides with the pin number.
   const dot: [number, number] = [
-    g.sx + g.dx * 20 + g.vx * g.offsets[0],
-    g.sy + g.dy * 20 + g.vy * g.offsets[0],
+    g.sx + g.dx * 26 + g.vx * (g.halfH - 8),
+    g.sy + g.dy * 26 + g.vy * (g.halfH - 8),
   ];
   ctx.beginPath();
   ctx.arc(dot[0], dot[1], 2.4, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+/** Draw an arrow head with its tip at `tip`, pointing along `dir`. */
+function arrowHead(
+  ctx: CanvasRenderingContext2D,
+  tip: [number, number],
+  dir: [number, number],
+  size = 5
+) {
+  const ax = dir[0], ay = dir[1];
+  const nx = -ay, ny = ax;
+  ctx.beginPath();
+  ctx.moveTo(tip[0], tip[1]);
+  ctx.lineTo(tip[0] - ax * size + nx * size * 0.72, tip[1] - ay * size + ny * size * 0.72);
+  ctx.lineTo(tip[0] - ax * size - nx * size * 0.72, tip[1] - ay * size - ny * size * 0.72);
+  ctx.closePath();
   ctx.fill();
 }
 
@@ -442,113 +488,137 @@ function drawBjt(ctx: CanvasRenderingContext2D, posts: [number, number][], flags
     const spread = norm(ce, c);
     px = spread[0]; py = spread[1];
     ux = py; uy = -px;
-    dTotal = dist(b, c);
+    dTotal = Math.max(dist(b, c), 24);
   }
 
-  // Fixed-size body: the bar is tangent to the circle, so stretching the posts
-  // only stretches the leads (Falstad-style).
-  const r = Math.max(7, Math.min(12, dTotal * 0.42));
-  const circDist = Math.max(r + 6, Math.min(dTotal - r - 2, Math.max(r + 10, dTotal * 0.72)));
-  const barDist = Math.max(circDist - r, 2);
-  const barC: [number, number] = [b[0] + ux * barDist, b[1] + uy * barDist];
+  // Fixed-size body so stretching the posts only stretches the leads.
+  const r = Math.max(10, Math.min(15, dTotal * 0.5));
+  const circDist = Math.min(dTotal - 1, Math.max(r + 8, dTotal * 0.6));
   const circleC: [number, number] = [b[0] + ux * circDist, b[1] + uy * circDist];
-  const barHalf = 10;
+  // Base bar sits inside the circle with a visible gap from the rim, so it
+  // reads as a bar instead of merging with the circle outline.
+  const barC: [number, number] = [circleC[0] - ux * r * 0.5, circleC[1] - uy * r * 0.5];
+  const barHalf = r * 0.62;
 
-  // Assign bar ends by perpendicular projection: the collector end is always
-  // on the collector's side of the axis, so the C/E leads never cross.
+  // Assign bar ends by perpendicular projection so the C/E leads never cross.
   const sc = (c[0] - barC[0]) * px + (c[1] - barC[1]) * py;
   const se = (e[0] - barC[0]) * px + (e[1] - barC[1]) * py;
   const side = sc >= se ? 1 : -1;
   const cEnd: [number, number] = [barC[0] + px * barHalf * side, barC[1] + py * barHalf * side];
   const eEnd: [number, number] = [barC[0] - px * barHalf * side, barC[1] - py * barHalf * side];
 
-  // Leads.
+  // Leads first; the body fill clips them cleanly.
   line(ctx, b, barC);
-  line(ctx, cEnd, eEnd);
-  const cDir = norm(cEnd, c);
-  line(ctx, cEnd, [c[0] - cDir[0] * 2, c[1] - cDir[1] * 2]);
-  const eDir = norm(eEnd, e);
-  line(ctx, eEnd, [e[0] - eDir[0] * 2, e[1] - eDir[1] * 2]);
+  line(ctx, cEnd, c);
+  line(ctx, eEnd, e);
 
-  // Circle fill hides the inner part of the leads, like circuitjs1.
+  // Circle body.
   ctx.save();
   ctx.fillStyle = palette.body;
   ctx.beginPath(); ctx.arc(circleC[0], circleC[1], r, 0, Math.PI * 2); ctx.fill();
   ctx.restore();
   ctx.beginPath(); ctx.arc(circleC[0], circleC[1], r, 0, Math.PI * 2); ctx.stroke();
 
-  // Emitter arrow, drawn last so it is never covered by the body fill:
-  // NPN points away from the bar (outward), PNP points toward it (inward).
-  const exit = circleExit(eEnd, e, circleC, r);
-  const gap = dist(exit, e);
-  const offset = Math.min(gap * 0.55, 9);
-  const ax0: [number, number] = [exit[0] + eDir[0] * offset, exit[1] + eDir[1] * offset];
+  // Base bar is drawn after the fill, otherwise the fill hides it.
+  line(ctx, cEnd, eEnd);
+
+  // Emitter arrow: NPN points outward toward the emitter post, PNP inward.
+  const eDir = norm(eEnd, e);
+  const midPt: [number, number] = [
+    eEnd[0] + (e[0] - eEnd[0]) * 0.55,
+    eEnd[1] + (e[1] - eEnd[1]) * 0.55,
+  ];
   const sign = (flags & F_PNP) !== 0 ? -1 : 1;
-  const ax = eDir[0] * sign, ay = eDir[1] * sign;
-  const nx = -ay, ny = ax;
-  const h = 4.5;
-  ctx.beginPath();
-  ctx.moveTo(ax0[0] + ax * h, ax0[1] + ay * h);
-  ctx.lineTo(ax0[0] - ax * h + nx * h, ax0[1] - ay * h + ny * h);
-  ctx.lineTo(ax0[0] - ax * h - nx * h, ax0[1] - ay * h - ny * h);
-  ctx.closePath();
-  ctx.fill();
+  arrowHead(ctx, midPt, [eDir[0] * sign, eDir[1] * sign], 5.2);
   void opt;
 }
 
 function drawMosfet(ctx: CanvasRenderingContext2D, posts: [number, number][], flags: number, opt: DrawOpt) {
   const g = posts[0], d = posts[1], s = posts[2];
   const ds = mid(d, s);
-  const [ux, uy] = norm(g, ds);
-  const px = -uy, py = ux;
-  const dTotal = dist(g, ds);
-  // clamped positions keep the symbol compact; stretching posts stretches lead
-  const chDist = Math.min(Math.max(dTotal * 0.6, 16), Math.max(dTotal - 4, 10));
+  let [ux, uy] = norm(g, ds);
+  let px = -uy, py = ux;
+  let dTotal = dist(g, ds);
+  if (dTotal < 1e-6) {
+    const spread = norm(ds, d);
+    px = spread[0]; py = spread[1];
+    ux = py; uy = -px;
+    dTotal = Math.max(dist(g, d), 24);
+  }
+  // Clamped body keeps the symbol compact; stretching posts stretches leads.
+  const chDist = Math.min(Math.max(dTotal * 0.62, 18), Math.max(dTotal - 2, 12));
   const gbDist = Math.max(chDist - 8, 2);
-  const ch: [number, number] = [g[0] + ux * chDist, g[1] + uy * chDist]; // channel bar center
-  const gb: [number, number] = [g[0] + ux * gbDist, g[1] + uy * gbDist]; // gate bar center
-  const chHalf = 12, gbHalf = 8;
-  // channel bar (3 segments look)
-  line(ctx, [ch[0] + px * chHalf, ch[1] + py * chHalf], [ch[0] - px * chHalf, ch[1] - py * chHalf]);
-  // gate bar + gate lead
-  line(ctx, [gb[0] + px * gbHalf, gb[1] + py * gbHalf], [gb[0] - px * gbHalf, gb[1] - py * gbHalf]);
+  const ch: [number, number] = [g[0] + ux * chDist, g[1] + uy * chDist];
+  const gb: [number, number] = [g[0] + ux * gbDist, g[1] + uy * gbDist];
+  const chHalf = 14, gbHalf = 11;
+
+  // Assign drain/source sides by projection so the leads never cross.
+  const sd = (d[0] - ch[0]) * px + (d[1] - ch[1]) * py;
+  const ss = (s[0] - ch[0]) * px + (s[1] - ch[1]) * py;
+  const side = sd >= ss ? 1 : -1;
+  const dEnd: [number, number] = [ch[0] + px * chHalf * side, ch[1] + py * chHalf * side];
+  const sEnd: [number, number] = [ch[0] - px * chHalf * side, ch[1] - py * chHalf * side];
+
+  // Gate lead and gate plate.
   line(ctx, g, gb);
-  // drain / source leads from bar ends
-  const dEnd: [number, number] = [ch[0] + px * chHalf, ch[1] + py * chHalf];
-  const sEnd: [number, number] = [ch[0] - px * chHalf, ch[1] - py * chHalf];
+  line(ctx, [gb[0] + px * gbHalf, gb[1] + py * gbHalf], [gb[0] - px * gbHalf, gb[1] - py * gbHalf]);
+
+  // Channel: three segments with narrow gaps, reaching the drain/source
+  // attachment points so the leads never appear detached.
+  for (const [t0, t1] of [[-1, -0.56], [-0.44, 0.44], [0.56, 1]]) {
+    const a: [number, number] = [ch[0] + px * chHalf * t0, ch[1] + py * chHalf * t0];
+    const b: [number, number] = [ch[0] + px * chHalf * t1, ch[1] + py * chHalf * t1];
+    line(ctx, a, b);
+  }
+
+  // Drain / source leads.
   line(ctx, dEnd, d);
   line(ctx, sEnd, s);
-  // arrow on source (N: pointing toward channel; P: away)
+
+  // Source arrow: N-channel points into the channel, P-channel away from it.
   const pnp = (flags & F_PNP) !== 0;
-  const dirS = norm(sEnd, s);
-  const at = pnp ? [sEnd[0] + dirS[0] * 9, sEnd[1] + dirS[1] * 9] : [s[0] - dirS[0] * 9, s[1] - dirS[1] * 9];
-  const ad = pnp ? [-dirS[0], -dirS[1]] : dirS;
-  ctx.beginPath();
-  ctx.moveTo(at[0] + ad[0] * 5 + px * 4, at[1] + ad[1] * 5 + py * 4);
-  ctx.lineTo(at[0], at[1]);
-  ctx.lineTo(at[0] + ad[0] * 5 - px * 4, at[1] + ad[1] * 5 - py * 4);
-  ctx.closePath();
-  ctx.fill();
+  const sDir = norm(sEnd, s);
+  const at: [number, number] = [
+    sEnd[0] + sDir[0] * 6,
+    sEnd[1] + sDir[1] * 6,
+  ];
+  const sign = pnp ? 1 : -1;
+  arrowHead(ctx, at, [sDir[0] * sign, sDir[1] * sign], 5.2);
   void opt;
 }
 
 function drawOpamp(ctx: CanvasRenderingContext2D, posts: [number, number][], comparator: boolean) {
   const inMinus = posts[0], inPlus = posts[1], out = posts[2];
-  // order left edge: two input posts
-  const top = inMinus[1] < inPlus[1] ? inMinus : inPlus;
-  const bot = inMinus[1] < inPlus[1] ? inPlus : inMinus;
-  const baseC: [number, number] = mid(top, bot);
-  const [ux, uy] = norm(baseC, out);
-  const dOut = dist(baseC, out);
-  // fixed-size triangle body (max 34), lead stretches to the output post
-  const body = Math.min(Math.max(dOut - 4, 10), 34);
+  const baseC = mid(inMinus, inPlus);
+  let [ux, uy] = norm(baseC, out);
+  let px = -uy, py = ux;
+  let dOut = dist(baseC, out);
+  if (dOut < 1e-6) {
+    const spread = norm(baseC, inPlus);
+    px = spread[0]; py = spread[1];
+    ux = py; uy = -px;
+    dOut = 34;
+  }
+  const half = Math.max(dist(inMinus, inPlus) / 2, 10);
+  // Fixed-size triangle body; only the output lead stretches.
+  const body = Math.min(Math.max(dOut - 2, 16), 40);
   const apex: [number, number] = [baseC[0] + ux * body, baseC[1] + uy * body];
+  const cornerA: [number, number] = [baseC[0] + px * half, baseC[1] + py * half];
+  const cornerB: [number, number] = [baseC[0] - px * half, baseC[1] - py * half];
+
+  // Body fill hides wires passing underneath the triangle.
   ctx.beginPath();
-  ctx.moveTo(top[0], top[1]);
+  ctx.moveTo(cornerA[0], cornerA[1]);
   ctx.lineTo(apex[0], apex[1]);
-  ctx.lineTo(bot[0], bot[1]);
+  ctx.lineTo(cornerB[0], cornerB[1]);
   ctx.closePath();
+  ctx.save();
+  ctx.fillStyle = palette.body;
+  ctx.fill();
+  ctx.restore();
   ctx.stroke();
+
+  // Output lead from the apex to the post.
   line(ctx, apex, out);
   void comparator;
 }
@@ -1159,9 +1229,29 @@ export function elementLabels(
     case T.OPAMP:
     case T.COMPARATOR: {
       const minus = posts[0], plus = posts[1], outP = posts[2];
-      const dx = outP[0] >= minus[0] ? 8 : -8;
-      push('-', minus[0] + dx, minus[1], baseColor, FONT_UI, 'center', false);
-      push('+', plus[0] + dx, plus[1], baseColor, FONT_UI, 'center', false);
+      const baseC = mid(minus, plus);
+      const [ux, uy] = norm(baseC, outP);
+      const px = -uy, py = ux;
+      const apex: [number, number] = [
+        baseC[0] + ux * Math.min(Math.max(dist(baseC, outP) - 2, 16), 40),
+        baseC[1] + uy * Math.min(Math.max(dist(baseC, outP) - 2, 16), 40),
+      ];
+      // Labels follow each input's own edge toward the apex, nudged back toward
+      // the body axis, so they always sit inside the triangle at any rotation.
+      const label = (p: [number, number], sign: number) => {
+        const ax = apex[0] - p[0], ay = apex[1] - p[1];
+        const len = Math.hypot(ax, ay) || 1;
+        const off = (p[0] - baseC[0]) * px + (p[1] - baseC[1]) * py;
+        const nudge = off >= 0 ? -9 : 9;
+        push(
+          sign > 0 ? '+' : '-',
+          p[0] + (ax / len) * 17 + px * nudge,
+          p[1] + (ay / len) * 17 + py * nudge,
+          baseColor, FONT_UI, 'center', false
+        );
+      };
+      label(minus, -1);
+      label(plus, 1);
       break;
     }
     case T.AMMETER: {
@@ -1226,15 +1316,22 @@ export function elementLabels(
     case T.IC_DUMMY: {
       const g = icGeometry(posts);
       if (!g) break;
-      push('IC', (g.sx + g.ex) / 2, (g.sy + g.ey) / 2, baseColor, FONT_UI, 'center', false);
+      // Pin numbers hug the left edge; the part label sits on the right half so
+      // the two never overlap.
       for (let i = 0; i < 4; i++) {
         push(
           String(i + 1),
-          g.sx + g.dx * 9 + g.vx * g.offsets[i],
-          g.sy + g.dy * 9 + g.vy * g.offsets[i],
+          g.sx + g.dx * 13 + g.vx * g.offsets[i],
+          g.sy + g.dy * 13 + g.vy * g.offsets[i],
           baseColor, FONT_SMALL, 'center', false
         );
       }
+      push(
+        'IC',
+        g.sx + g.dx * 40,
+        g.sy + g.dy * 40,
+        baseColor, FONT_UI, 'center', false
+      );
       break;
     }
   }
