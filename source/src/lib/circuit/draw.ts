@@ -793,63 +793,80 @@ function drawChipBox(
 function drawTransformer(ctx: CanvasRenderingContext2D, posts: [number, number][], flags: number) {
   const [p0, p1, p2, p3] = posts;
   if (!p0 || !p1 || !p2 || !p3) return;
-  // p0→p2 is the primary winding, p1→p3 the secondary. Both axes are parallel
-  // in layoutPosts, so the primary direction drives every lead and core line.
+  // p0→p2 is the primary winding axis, p1→p3 the secondary (parallel to it in
+  // layoutPosts). The windings are inset toward the core so the four leads can
+  // leave each post perpendicular, as in the classic symbol.
   const [ux, uy] = norm(p0, p2);
   const px = -uy, py = ux;
   const sep = (p1[0] - p0[0]) * px + (p1[1] - p0[1]) * py;
   const side = sep >= 0 ? 1 : -1; // +px points toward the secondary
+  const gap = Math.abs(sep);
   const L = dist(p0, p2);
-  const lead = Math.max(6, Math.min(12, L * 0.18));
+  if (L < 4 || gap < 4) return;
 
-  const priA: [number, number] = [p0[0] + ux * lead, p0[1] + uy * lead];
-  const priB: [number, number] = [p2[0] - ux * lead, p2[1] - uy * lead];
-  const secA: [number, number] = [p1[0] + ux * lead, p1[1] + uy * lead];
-  const secB: [number, number] = [p3[0] - ux * lead, p3[1] - uy * lead];
+  /** Point at (axis t, perpendicular offset o) measured from p0. */
+  const at = (t: number, o: number): [number, number] => [
+    p0[0] + ux * t + px * o,
+    p0[1] + uy * t + py * o,
+  ];
 
-  // Leads now follow the post axis at any rotation (the old version drew them
-  // straight down, which left them detached from a rotated coil).
-  line(ctx, p0, priA); line(ctx, priB, p2);
-  line(ctx, p1, secA); line(ctx, secB, p3);
+  const bulge = Math.max(6, Math.min(11, L * 0.1));
+  const coreGap = 3;
+  const colInset = Math.min(Math.max(gap / 2 - 6, 0), coreGap + bulge + 4);
+  const centerOff = sep / 2;
+  const priOff = centerOff - side * colInset;
+  const secOff = centerOff + side * colInset;
 
-  const drawCoil = (a: [number, number], b: [number, number], bulge: number) => {
+  const isCT = (flags & F_CT) !== 0;
+  // The CT primary is a straight conductor in the primary column, so it stays
+  // visually distinct from the core lines.
+  const priA = at(0, priOff);
+  const priB = at(L, priOff);
+  const secA = at(0, secOff);
+  const secB = at(L, secOff);
+
+  // Leads leave each post perpendicular to the winding axis.
+  line(ctx, p0, priA); line(ctx, p2, priB);
+  line(ctx, p1, secA); line(ctx, p3, secB);
+
+  /** Deep semicircular humps, bulging along `outward`, clamped so they never
+   *  reach the core lines. */
+  const drawCoil = (a: [number, number], b: [number, number], outward: [number, number], room: number) => {
     const len = dist(a, b);
     const [cx, cy] = norm(a, b);
-    const ox = -cy * bulge, oy = cx * bulge;
-    const humps = Math.max(3, Math.round(len / 12));
+    const humps = Math.max(3, Math.min(4, Math.round(len / 30)));
+    const step = len / humps;
+    // A quadratic with its control point at twice the sagitta approximates a
+    // semicircle, which is what makes the coil read as a coil.
+    const sag = Math.max(3, Math.min(step / 2, room));
+    const ox = outward[0] * sag * 2;
+    const oy = outward[1] * sag * 2;
     ctx.beginPath();
     ctx.moveTo(a[0], a[1]);
     for (let i = 0; i < humps; i++) {
-      const t0 = (len * i) / humps, t1 = (len * (i + 1)) / humps;
-      const hx = a[0] + cx * ((t0 + t1) / 2) + ox;
-      const hy = a[1] + cy * ((t0 + t1) / 2) + oy;
-      ctx.quadraticCurveTo(hx, hy, a[0] + cx * t1, a[1] + cy * t1);
+      const t1 = (i + 1) * step;
+      const mx = a[0] + cx * (t1 - step / 2) + ox;
+      const my = a[1] + cy * (t1 - step / 2) + oy;
+      ctx.quadraticCurveTo(mx, my, a[0] + cx * t1, a[1] + cy * t1);
     }
     ctx.stroke();
   };
 
-  const isCT = (flags & F_CT) !== 0;
+  // Both windings bulge toward the core, as in the classic symbol.
+  const room = Math.max(3, Math.abs(centerOff - priOff) - coreGap - 4);
   if (isCT) {
-    // A CT primary is a single straight conductor through the core.
     line(ctx, priA, priB);
-    const am = mid(priA, priB);
-    arrowHead(ctx, am, [ux, uy], 5);
+    arrowHead(ctx, mid(priA, priB), [ux, uy], 5);
   } else {
-    drawCoil(priA, priB, -side * 8);
+    drawCoil(priA, priB, [px * side, py * side], room);
   }
-  drawCoil(secA, secB, side * 8);
+  drawCoil(secA, secB, [-px * side, -py * side], room);
 
-  // Two thin core lines run parallel to the windings, close together in the
-  // middle of the gap. (Drawing them across the axis produced stray bars.)
-  const nx = px * side, ny = py * side; // primary → secondary
-  const gap = Math.max(Math.abs(sep), 24);
-  for (const f of [0.46, 0.54]) {
-    const ox = nx * gap * f, oy = ny * gap * f;
-    line(
-      ctx,
-      [priA[0] + ox, priA[1] + oy],
-      [priB[0] + ox, priB[1] + oy]
-    );
+  // Two core lines run parallel to the windings, straddling the centerline.
+  for (const o of [centerOff - coreGap, centerOff + coreGap]) {
+    const a = at(0, o);
+    const b = at(L, o);
+    line(ctx, a, b);
   }
 }
 
@@ -1169,20 +1186,35 @@ export function elementLabels(
       break;
     }
     case T.TRANSFORMER: {
-      if (!posts[2] || !posts[3]) break;
-      const c0 = mid(a, posts[2]);
-      const [ux, uy] = norm(a, posts[2]);
+      const p2 = posts[2], p3 = posts[3];
+      if (!p2 || !p3) break;
+      const [ux, uy] = norm(a, p2);
       const px = -uy, py = ux;
       const sep = (b[0] - a[0]) * px + (b[1] - a[1]) * py;
       const side = sep >= 0 ? 1 : -1;
-      if ((flags & F_CT) !== 0) {
-        // "CT" sits outside the primary, away from the secondary winding.
-        push('CT', c0[0] - px * side * 22, c0[1] - py * side * 22, baseColor, FONT_SMALL, 'center', false);
-      }
+      const gap = Math.abs(sep);
+      const L = dist(a, p2);
+      const bulge = Math.max(6, Math.min(11, L * 0.1));
+      const colInset = Math.min(Math.max(gap / 2 - 3, 0), 3 + bulge + 2);
+      const centerOff = sep / 2;
       if (showValues) {
-        // Ratio label above the top of the windings so it never overlaps the core.
-        const top = mid(a, b);
-        push(`1:${params[1] ?? 1}`, top[0] - ux * 16, top[1] - uy * 16, palette.value);
+        // Ratio above the top edge, centered between the windings.
+        push(
+          `1:${params[1] ?? 1}`,
+          a[0] - ux * 16 + px * centerOff,
+          a[1] - uy * 16 + py * centerOff,
+          palette.value
+        );
+      }
+      if ((flags & F_CT) !== 0) {
+        // "CT" sits outside the primary winding, away from the core.
+        const o = centerOff - side * (colInset + bulge + 14);
+        push(
+          'CT',
+          a[0] + ux * (L / 2) + px * o,
+          a[1] + uy * (L / 2) + py * o,
+          baseColor, FONT_SMALL, 'center', false
+        );
       }
       break;
     }
