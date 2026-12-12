@@ -19,9 +19,9 @@ pub unsafe fn now_ms_extern() -> f64 {
     perf_now()
 }
 
-// element i32 record layout, stride 14:
-// [etype, flags, x0, y0, x1, y1, x2, y2, x3, y3, x4, y4, x5, y5]
-const I32_STRIDE: usize = 14;
+// element i32 record layout, stride 50:
+// [etype, flags, 24 posts * 2 coords]
+const I32_STRIDE: usize = 50;
 // params f64 record, stride 8
 const F64_STRIDE: usize = 8;
 

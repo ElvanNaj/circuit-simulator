@@ -16,7 +16,7 @@ export class CircuitEngine {
   private i32Buf = new Int32Array(0);
   private f64Buf = new Float64Array(0);
 
-  async load(url = '/wasm/circuit_engine.wasm'): Promise<void> {
+  async load(url = '/wasm/circuit_engine.wasm?v=2'): Promise<void> {
     const bytes = await fetch(url).then((r) => r.arrayBuffer());
     const { instance } = await WebAssembly.instantiate(bytes, {
       env: { perf_now: () => performance.now() },

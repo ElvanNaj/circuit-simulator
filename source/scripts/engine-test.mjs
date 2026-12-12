@@ -8,7 +8,7 @@ const { instance } = await WebAssembly.instantiate(wasmBytes, {
 const w = instance.exports;
 
 // ---- ABI wrappers ----
-const I32_STRIDE = 14, F64_STRIDE = 8;
+const I32_STRIDE = 50, F64_STRIDE = 8;
 const T = { WIRE:1, GROUND:2, RES:3, CAP:4, IND:5, VOLT:6, CUR:7, RAIL:8, SW:9, POT:10,
   LAMP:11, DIODE:12, LED:13, ZENER:14, NPN:15, NMOS:16, OPAMP:17, CMP:18,
   AND:19, OR:20, NAND:21, NOR:22, XOR:23, XNOR:24, INV:25, BUF:26,
@@ -25,7 +25,7 @@ function load(elements) {
   elements.forEach((e, k) => {
     const b = k * I32_STRIDE;
     i32[b] = e.etype; i32[b+1] = e.flags;
-    for (let j = 0; j < 6; j++) {
+    for (let j = 0; j < 24; j++) {
       i32[b+2+j*2] = e.posts[j] ? e.posts[j][0] : 0;
       i32[b+3+j*2] = e.posts[j] ? e.posts[j][1] : 0;
     }
