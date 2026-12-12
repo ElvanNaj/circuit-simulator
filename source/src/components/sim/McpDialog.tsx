@@ -44,7 +44,7 @@ function CopyBlock({ label, value }: { label: string; value: string }) {
           {copied ? 'Copied' : 'Copy'}
         </Button>
       </div>
-      <pre className="overflow-x-auto p-3 text-[11px] leading-5 text-foreground/90"><code>{value}</code></pre>
+      <pre className="max-w-full overflow-x-auto whitespace-pre-wrap break-words p-3 text-[11px] leading-5 text-foreground/90"><code>{value}</code></pre>
     </div>
   );
 }
@@ -52,19 +52,21 @@ function CopyBlock({ label, value }: { label: string; value: string }) {
 export function McpDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (v: boolean) => void }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[85vh] max-w-2xl overflow-y-auto border-border bg-card text-foreground">
-        <DialogHeader>
-          <DialogTitle className="flex items-center gap-2">
-            <Bot size={18} className="text-brand" />
-            MCP / AI Agent
-          </DialogTitle>
-          <DialogDescription>
-            Connect an AI agent to CircuitSim through the local MCP stdio server. The agent can list components,
-            build or validate <code>.circuit.json</code> files, and run headless WASM simulations.
-          </DialogDescription>
-        </DialogHeader>
+      <DialogContent className="flex max-h-[85vh] w-[calc(100%-2rem)] max-w-2xl flex-col overflow-x-hidden overflow-y-auto border-border bg-card p-0 text-foreground">
+        <div className="border-b border-border px-6 py-5 pr-12">
+          <DialogHeader className="space-y-2 text-left">
+            <DialogTitle className="flex items-center gap-2">
+              <Bot size={18} className="text-brand" />
+              MCP / AI Agent
+            </DialogTitle>
+            <DialogDescription>
+              Connect an AI agent to CircuitSim through the local MCP stdio server. The agent can list components,
+              build or validate <code>.circuit.json</code> files, and run headless WASM simulations.
+            </DialogDescription>
+          </DialogHeader>
+        </div>
 
-        <div className="space-y-4">
+        <div className="space-y-4 px-6 py-5">
           <CopyBlock label="Run server" value="npm run mcp" />
           <CopyBlock label="MCP client config (stdio)" value={CONFIG} />
 
@@ -75,7 +77,7 @@ export function McpDialog({ open, onOpenChange }: { open: boolean; onOpenChange:
             </div>
             <div className="divide-y divide-border">
               {TOOLS.map(([name, desc]) => (
-                <div key={name} className="grid grid-cols-[180px_1fr] gap-3 px-3 py-2 text-[11px]">
+                <div key={name} className="grid grid-cols-1 gap-1 px-3 py-2 text-[11px] sm:grid-cols-[180px_1fr] sm:gap-3">
                   <code className="text-brand">{name}</code>
                   <span className="text-muted-foreground">{desc}</span>
                 </div>
