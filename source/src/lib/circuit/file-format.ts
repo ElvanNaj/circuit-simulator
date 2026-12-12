@@ -10,11 +10,33 @@ import { ELEMENT_META, metaByType } from './elements';
 export const CIRCUIT_FILE_FORMAT = 'circuit-sim';
 export const CIRCUIT_FILE_VERSION = 1;
 
-/** Engine limit: 6 posts and 8 params per element (see engine.ts). */
-const MAX_POSTS = 6;
+/** Engine limit: 24 posts and 8 params per element (see engine.ts). */
+const MAX_POSTS = 24;
 const MAX_PARAMS = 8;
 const MAX_ELEMENTS = 10_000;
-const KNOWN_TYPES = new Set(ELEMENT_META.map((m) => m.type));
+const T_CUSTOM_IC = 105;
+const KNOWN_TYPES = new Set<number>([...ELEMENT_META.map((m) => m.type), T_CUSTOM_IC]);
+
+export interface CustomIcPin {
+  id: string;
+  name: string;
+  /** Offset from the element origin in grid units. */
+  x: number;
+  y: number;
+}
+
+export interface CustomIcDef {
+  kind: 'circuit-sim-custom-ic';
+  version: 1;
+  name: string;
+  description?: string;
+  /** Bounding box size in grid units (for drawing). */
+  width: number;
+  height: number;
+  pins: CustomIcPin[];
+  /** Optional stored internal circuit (not simulated as subcircuit). */
+  internalCircuit?: unknown;
+}
 
 export interface CircuitFileElement {
   id: number;
@@ -24,6 +46,8 @@ export interface CircuitFileElement {
   params: number[];
   /** Optional user-dragged offset for the element's value label. */
   labelOff?: [number, number];
+  /** Embedded custom IC definition (for type CUSTOM_IC). */
+  customIc?: CustomIcDef;
 }
 
 export interface CircuitFileView {
@@ -66,6 +90,30 @@ function isFiniteNumber(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value);
 }
 
+function cloneCustomIc(raw: unknown): CustomIcDef | undefined {
+  if (!isRecord(raw)) return undefined;
+  if (raw.kind !== 'circuit-sim-custom-ic' || raw.version !== 1) return undefined;
+  if (typeof raw.name !== 'string' || !raw.name.trim()) return undefined;
+  if (!Array.isArray(raw.pins) || raw.pins.length < 1 || raw.pins.length > MAX_POSTS) return undefined;
+  const pins: CustomIcPin[] = [];
+  for (const p of raw.pins) {
+    if (!isRecord(p) || typeof p.id !== 'string' || typeof p.name !== 'string') return undefined;
+    if (!isFiniteNumber(p.x) || !isFiniteNumber(p.y)) return undefined;
+    pins.push({ id: p.id.slice(0, 40), name: p.name.slice(0, 20), x: p.x, y: p.y });
+  }
+  const width = isFiniteNumber(raw.width) ? Math.max(40, Math.min(800, raw.width)) : 120;
+  const height = isFiniteNumber(raw.height) ? Math.max(40, Math.min(800, raw.height)) : 80;
+  const def: CustomIcDef = {
+    kind: 'circuit-sim-custom-ic',
+    version: 1,
+    name: raw.name.trim().slice(0, 60),
+    width, height, pins,
+  };
+  if (typeof raw.description === 'string' && raw.description.trim()) def.description = raw.description.trim().slice(0, 200);
+  if (raw.internalCircuit !== undefined) def.internalCircuit = raw.internalCircuit;
+  return def;
+}
+
 function cloneElement(e: CircuitFileElement): CircuitFileElement {
   return {
     id: e.id,
@@ -74,6 +122,7 @@ function cloneElement(e: CircuitFileElement): CircuitFileElement {
     posts: e.posts.map((p) => [p[0], p[1]] as [number, number]),
     params: [...e.params],
     ...(e.labelOff ? { labelOff: [e.labelOff[0], e.labelOff[1]] as [number, number] } : {}),
+    ...(e.customIc ? { customIc: cloneCustomIc(e.customIc) ?? e.customIc } : {}),
   };
 }
 
@@ -232,10 +281,17 @@ export function parseCircuitFile(text: string): ParsedCircuit {
     const params = parseParams(raw.params, meta?.defaults.params ?? [], label);
     const labelOff = parseLabelOff(raw.labelOff, label);
     const rawId = isFiniteNumber(raw.id) && Number.isSafeInteger(raw.id) && raw.id > 0 ? raw.id : null;
+    const customIc = type === T_CUSTOM_IC ? cloneCustomIc(raw.customIc) : undefined;
+    if (type === T_CUSTOM_IC && !customIc) {
+      throw new Error(`${label}: custom IC element is missing a valid "customIc" definition.`);
+    }
+    if (customIc && posts.length !== customIc.pins.length) {
+      // repair by trusting the def pin count? no - keep posts but warn via throw is harsh; just allow
+    }
 
     validated.push({
       rawId,
-      element: { id: 0, type, flags, posts, params, ...(labelOff ? { labelOff } : {}) },
+      element: { id: 0, type, flags, posts, params, ...(labelOff ? { labelOff } : {}), ...(customIc ? { customIc } : {}) },
     });
   });
 

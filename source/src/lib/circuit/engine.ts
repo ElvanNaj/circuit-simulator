@@ -1,6 +1,6 @@
 // TypeScript wrapper for the Rust circuit engine WASM module (manual ABI).
 
-export const I32_STRIDE = 14; // [etype, flags, x0,y0, x1,y1, x2,y2, x3,y3, x4,y4, x5,y5]
+export const I32_STRIDE = 50; // [etype, flags, 24 posts * 2 coords]
 export const F64_STRIDE = 8; // [p0..p7]
 
 export interface RawElem {
@@ -40,7 +40,7 @@ export class CircuitEngine {
       const b = k * I32_STRIDE;
       this.i32Buf[b] = e.etype;
       this.i32Buf[b + 1] = e.flags;
-      for (let j = 0; j < 6; j++) {
+      for (let j = 0; j < 24; j++) {
         this.i32Buf[b + 2 + j * 2] = e.posts[j]?.[0] ?? 0;
         this.i32Buf[b + 3 + j * 2] = e.posts[j]?.[1] ?? 0;
       }

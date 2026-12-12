@@ -50,6 +50,9 @@ export const T = {
   // Drawn as a DC battery; sent to the engine as T.VOLTAGE with identical
   // params, so in-place value edits and scope channels keep working.
   BATTERY_DC: 104,
+  // User-defined custom IC (placeholder/no-op). Post count is flags & 0xFF.
+  // Carries a customIc definition in the element (editor-only payload).
+  CUSTOM_IC: 105,
 } as const;
 
 /** True for elements that exist only in the editor (Z-AVO probes). */

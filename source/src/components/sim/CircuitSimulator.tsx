@@ -22,6 +22,7 @@ import {
   circuitFileName,
   parseCircuitFile,
   serializeCircuitFile,
+  type CustomIcDef,
 } from '@/lib/circuit/file-format';
 import { ZDsoBridge, resampleScope, type ZDsoState } from '@/lib/z-dso/bridge';
 import {
@@ -37,11 +38,13 @@ import { EditDialog } from './EditDialog';
 import { ComponentPalette } from './ComponentPalette';
 import { ShortcutsDialog } from './ShortcutsDialog';
 import { McpDialog } from './McpDialog';
+import { CustomIcDialog } from './CustomIcDialog';
 import { Button } from '@/components/ui/button';
 import { Slider } from '@/components/ui/slider';
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuCheckboxItem,
   DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuRadioGroup,
@@ -57,7 +60,7 @@ import {
   Play, Pause, RotateCcw, Undo2, Trash2, ZoomIn, ZoomOut, Crosshair, Eye,
   Save, FolderOpen, Activity, Monitor, Search, Keyboard, Maximize2, Redo2,
   Gauge, Power, SlidersHorizontal, PanelLeftClose, PanelLeftOpen,
-  Sun, Moon, Palette, Bot,
+  Sun, Moon, Palette, Bot, Settings2, Cpu,
 } from 'lucide-react';
 
 const GRID = 20;
@@ -106,6 +109,8 @@ export interface CircuitElm {
   params: number[];
   /** User-dragged offset for the element's value label (world units). */
   labelOff?: [number, number];
+  /** Embedded custom IC definition for T.CUSTOM_IC elements. */
+  customIc?: CustomIcDef;
 }
 
 let nextId = 1;
@@ -137,6 +142,7 @@ function cloneElements(elms: CircuitElm[]): CircuitElm[] {
     posts: e.posts.map((p) => [...p] as [number, number]),
     params: [...e.params],
     labelOff: e.labelOff ? [e.labelOff[0], e.labelOff[1]] : undefined,
+    customIc: e.customIc ? structuredClone(e.customIc) : undefined,
   }));
 }
 
@@ -646,6 +652,9 @@ export function CircuitSimulator() {
   const [stopMsg, setStopMsg] = useState<string | null>(null);
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
   const [toolMeta, setToolMeta] = useState<ElemMeta | null>(null);
+  const [pendingCustomIc, setPendingCustomIc] = useState<CustomIcDef | null>(null);
+  const pendingCustomIcRef = useRef<CustomIcDef | null>(null);
+  useEffect(() => { pendingCustomIcRef.current = pendingCustomIc; }, [pendingCustomIc]);
   const [editOpen, setEditOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(() => {
@@ -658,6 +667,84 @@ export function CircuitSimulator() {
   });
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [mcpOpen, setMcpOpen] = useState(false);
+  const [showSettings, setShowSettings] = useState(false);
+  const [features, setFeatures] = useState<{ zDso: boolean; zAvo: boolean; mcp: boolean }>(() => {
+    if (typeof window === 'undefined') return { zDso: true, zAvo: true, mcp: true };
+    try {
+      const raw = localStorage.getItem('circuit-sim-features');
+      if (!raw) return { zDso: true, zAvo: true, mcp: true };
+      const p = JSON.parse(raw) as Record<string, unknown>;
+      return {
+        zDso: p.zDso !== false,
+        zAvo: p.zAvo !== false,
+        mcp: p.mcp !== false,
+      };
+    } catch {
+      return { zDso: true, zAvo: true, mcp: true };
+    }
+  });
+  const setFeature = (key: 'zDso' | 'zAvo' | 'mcp', value: boolean) => {
+    setFeatures((prev) => {
+      const next = { ...prev, [key]: value };
+      try { localStorage.setItem('circuit-sim-features', JSON.stringify(next)); } catch {}
+      return next;
+    });
+  };
+  const [customIcDefs, setCustomIcDefs] = useState<CustomIcDef[]>(() => {
+    if (typeof window === 'undefined') return [];
+    try {
+      const raw = localStorage.getItem('circuit-sim-custom-ics');
+      const parsed = raw ? JSON.parse(raw) : [];
+      if (!Array.isArray(parsed)) return [];
+      return parsed.filter((d: any) => d && d.kind === 'circuit-sim-custom-ic' && d.version === 1 && typeof d.name === 'string' && Array.isArray(d.pins));
+    } catch { return []; }
+  });
+  const [customIcOpen, setCustomIcOpen] = useState(false);
+  const importIcInputRef = useRef<HTMLInputElement>(null);
+  const persistCustomIcDefs = (defs: CustomIcDef[]) => {
+    setCustomIcDefs(defs);
+    try { localStorage.setItem('circuit-sim-custom-ics', JSON.stringify(defs)); } catch {}
+  };
+  const saveCustomIcDef = (def: CustomIcDef) => {
+    persistCustomIcDefs([...customIcDefs.filter((d) => d.name !== def.name), def]);
+    setStatusHint(`Custom IC "${def.name}" disimpan. Pilih dari palette Custom IC lalu klik kanvas.`);
+    toast({ title: 'Custom IC disimpan', description: `"${def.name}" ditambahkan ke palette.` });
+  };
+  const importCustomIc = () => importIcInputRef.current?.click();
+  const onImportIcFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const json = JSON.parse(text);
+      if (!json || json.kind !== 'circuit-sim-custom-ic' || json.version !== 1) {
+        throw new Error('File bukan custom IC JSON yang valid.');
+      }
+      // minimal normalize
+      const def: CustomIcDef = {
+        kind: 'circuit-sim-custom-ic',
+        version: 1,
+        name: String(json.name || 'Custom IC').slice(0, 60),
+        description: typeof json.description === 'string' ? json.description.slice(0, 200) : undefined,
+        width: Math.max(40, Math.min(800, Number(json.width) || 120)),
+        height: Math.max(40, Math.min(800, Number(json.height) || 80)),
+        pins: Array.isArray(json.pins) ? json.pins.slice(0, 24).map((p: any, i: number) => ({
+          id: String(p?.id || `p${i+1}`).slice(0,40),
+          name: String(p?.name || `P${i+1}`).slice(0,20),
+          x: Number(p?.x) || 0,
+          y: Number(p?.y) || 0,
+        })) : [],
+        internalCircuit: json.internalCircuit,
+      };
+      if (def.pins.length < 1) throw new Error('Custom IC tidak punya pin.');
+      persistCustomIcDefs([...customIcDefs.filter((d) => d.name !== def.name), def]);
+      toast({ title: 'Custom IC di-import', description: `"${def.name}" (${def.pins.length} pin) ditambahkan.` });
+      setStatusHint(`Custom IC "${def.name}" siap dipakai dari palette.`);
+    } catch (err: any) {
+      toast({ title: 'Gagal import custom IC', description: err?.message || String(err), variant: 'destructive' });
+    }
+  };
   const [showValues, setShowValues] = useState(true);
   const [flowAnim, setFlowAnim] = useState(() => {
     if (typeof window === 'undefined') return true;
@@ -1083,6 +1170,7 @@ export function CircuitSimulator() {
       scopeIdsRef.current = scope;
       setSelectedIds([]);
       setToolMeta(null);
+      setPendingCustomIc(null);
       setEditOpen(false);
       setElements(cleaned);
       elementsRef.current = cleaned;
@@ -1420,6 +1508,7 @@ export function CircuitSimulator() {
     if (existing) {
       setSelectedIds([existing.id]);
       setToolMeta(null);
+      setPendingCustomIc(null);
       setStatusHint(
         `${color === 'red' ? 'Red' : 'Black'} probe is already placed — drag its handle onto a post or wire.`
       );
@@ -1572,7 +1661,7 @@ export function CircuitSimulator() {
         const wCur = wireCurRef.current.get(e.id) ?? 0;
         dotSegs.push({ a: e.posts[0], b: e.posts[1], cur: wCur });
       } else if (meta) {
-        drawElement(ctx, e.type, e.flags, e.posts, e.params, common);
+        drawElement(ctx, e.type, e.flags, e.posts, e.params, { ...common, customIc: e.customIc });
         // collect dot segments: full body for 2-terminal, leads for multi-post
         if (e.posts.length === 2 && !([T.GROUND, T.RAIL, T.LOGIC_INPUT, T.CLOCK_INPUT, T.LOGIC_OUTPUT] as readonly number[]).includes(e.type)) {
           // Diodes always carry their reverse saturation current (Is); it is
@@ -1668,9 +1757,12 @@ export function CircuitSimulator() {
       ctx.restore();
     }
     if (drag && drag.kind === 'place' && tool) {
-      const posts = layoutPosts(tool, drag.start, drag.last);
-      drawElement(ctx, tool.type, tool.defaults.flags ?? 0, posts, tool.defaults.params, {
-        selected: true, hover: false, stateFlags: 0, vd: 0, current: 0, showValues: false, nodeV: 0,
+      const pendingDef = pendingCustomIcRef.current;
+      const posts = (tool.type === T.CUSTOM_IC && pendingDef)
+        ? pendingDef.pins.map((p) => [snap(drag.start[0]) + p.x, snap(drag.start[1]) + p.y] as [number, number])
+        : layoutPosts(tool, drag.start, drag.last);
+      drawElement(ctx, tool.type, (tool.type === T.CUSTOM_IC && pendingDef) ? pendingDef.pins.length : (tool.defaults.flags ?? 0), posts, tool.defaults.params, {
+        selected: true, hover: false, stateFlags: 0, vd: 0, current: 0, showValues: false, nodeV: 0, customIc: pendingDef ?? undefined,
       });
     }
     if (drag && drag.kind === 'select') {
@@ -1880,6 +1972,7 @@ export function CircuitSimulator() {
           );
         }
         setToolMeta(null);
+        setPendingCustomIc(null);
         return;
       }
       dragRef.current = { kind: 'place', start: [snap(wx), snap(wy)], last: [snap(wx), snap(wy)] };
@@ -2073,19 +2166,32 @@ export function CircuitSimulator() {
       }
     } else if (drag.kind === 'place' && toolRef.current) {
       const meta = toolRef.current;
-      let posts = layoutPosts(meta, drag.start, drag.last);
-      // Falstad behaviour: a click with (almost) no drag still places the
-      // component at its default size instead of a zero-length degenerate
-      if (meta.posts === 2) {
-        const [p0, p1] = posts;
-        if (Math.hypot(p1[0] - p0[0], p1[1] - p0[1]) < 1) {
-          posts = [p0, [p0[0] + GRID * 2, p0[1]]];
+      const customDef = pendingCustomIcRef.current;
+      let posts: [number, number][];
+      if (meta.type === T.CUSTOM_IC && customDef) {
+        const ox = snap(drag.start[0]);
+        const oy = snap(drag.start[1]);
+        posts = customDef.pins.map((p) => [ox + p.x, oy + p.y] as [number, number]);
+      } else {
+        posts = layoutPosts(meta, drag.start, drag.last);
+        // Falstad behaviour: a click with (almost) no drag still places the
+        // component at its default size instead of a zero-length degenerate
+        if (meta.posts === 2) {
+          const [p0, p1] = posts;
+          if (Math.hypot(p1[0] - p0[0], p1[1] - p0[1]) < 1) {
+            posts = [p0, [p0[0] + GRID * 2, p0[1]]];
+          }
         }
       }
       const elm = defaultElm(meta, posts);
+      if (meta.type === T.CUSTOM_IC && customDef) {
+        elm.customIc = customDef;
+        elm.flags = customDef.pins.length;
+      }
       commit([...elementsRef.current, elm]);
       setSelectedIds([elm.id]);
       setToolMeta(null);
+      setPendingCustomIc(null);
     } else if (drag.kind === 'label') {
       if (drag.moved) {
         if (drag.before) {
@@ -2336,6 +2442,7 @@ export function CircuitSimulator() {
         }
       } else if (key === 'Escape') {
         setToolMeta(null);
+        setPendingCustomIc(null);
         setSelectedIds([]);
       }
     };
@@ -2446,6 +2553,14 @@ export function CircuitSimulator() {
           onClick={(ev) => { ev.currentTarget.value = ''; }}
           onChange={onFileInputChange}
         />
+        <input
+          ref={importIcInputRef}
+          type="file"
+          accept=".json,.ic.json,application/json"
+          className="hidden"
+          onClick={(ev) => { ev.currentTarget.value = ''; }}
+          onChange={onImportIcFile}
+        />
         <Button size="sm" variant={running ? 'secondary' : 'default'} onClick={() => setRunning((r) => !r)} className="h-8 gap-1.5">
           {running ? <Pause size={14} /> : <Play size={14} />}
           {running ? 'Pause' : 'Run'}
@@ -2483,6 +2598,7 @@ export function CircuitSimulator() {
             </DropdownMenuRadioGroup>
           </DropdownMenuContent>
         </DropdownMenu>
+        {features.zDso && (
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button
@@ -2571,6 +2687,8 @@ export function CircuitSimulator() {
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
+        )}
+        {features.zAvo && (
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button
@@ -2688,6 +2806,8 @@ export function CircuitSimulator() {
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
+        )}
+        {features.mcp && (
         <Button
           size="sm"
           variant="outline"
@@ -2698,6 +2818,44 @@ export function CircuitSimulator() {
           <Bot size={14} className="text-brand" />
           MCP
         </Button>
+        )}
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button size="sm" variant="outline" className="h-8 gap-1.5" title="Settings">
+              <Settings2 size={14} className="text-muted-foreground" />
+              Settings
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="start" className="w-56">
+            <DropdownMenuLabel>Optional features</DropdownMenuLabel>
+            <DropdownMenuSeparator />
+            <DropdownMenuCheckboxItem
+              checked={features.zDso}
+              onCheckedChange={(v) => setFeature('zDso', v === true)}
+            >
+              Oscilloscope (Z-DSO)
+            </DropdownMenuCheckboxItem>
+            <DropdownMenuCheckboxItem
+              checked={features.zAvo}
+              onCheckedChange={(v) => setFeature('zAvo', v === true)}
+            >
+              Multimeter (Z-AVO)
+            </DropdownMenuCheckboxItem>
+            <DropdownMenuCheckboxItem
+              checked={features.mcp}
+              onCheckedChange={(v) => setFeature('mcp', v === true)}
+            >
+              MCP / AI Agent
+            </DropdownMenuCheckboxItem>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem onSelect={() => setCustomIcOpen(true)}>
+              <Cpu size={14} /> Create custom IC
+            </DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => importCustomIc()}>
+              <FolderOpen size={14} /> Import custom IC (.json)
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
         <div className="flex items-center gap-2 px-2">
           <span className="text-[11px] text-muted-foreground">Speed</span>
           <Slider
@@ -2834,7 +2992,7 @@ export function CircuitSimulator() {
                           className={`rounded px-2 py-1.5 text-left text-xs transition-colors ${
                             active ? 'bg-brand/20 text-brand' : 'text-foreground/90 hover:bg-accent'
                           }`}
-                          onClick={() => setToolMeta(active ? null : m)}
+                          onClick={() => { const on = active; setToolMeta(on ? null : m); setPendingCustomIc(null); }}
                           data-tool={m.name}
                         >
                           {m.name}
@@ -2844,6 +3002,45 @@ export function CircuitSimulator() {
                   </div>
                 </div>
               ))}
+              <div className="mb-3">
+                <div className="mb-1 flex items-center justify-between px-1">
+                  <span className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">Custom IC</span>
+                  <button
+                    type="button"
+                    className="rounded px-1 text-[10px] text-brand hover:bg-accent"
+                    onClick={() => setCustomIcOpen(true)}
+                    title="Buat custom IC"
+                  >+ Baru</button>
+                </div>
+                <div className="flex flex-col gap-0.5">
+                  {customIcDefs.length === 0 && (
+                    <div className="px-2 py-1.5 text-[10px] text-muted-foreground">Belum ada. Klik “+ Baru” atau import JSON.</div>
+                  )}
+                  {customIcDefs.map((def) => {
+                    const active = pendingCustomIc?.name === def.name && toolMeta?.type === T.CUSTOM_IC;
+                    return (
+                      <div key={def.name} className={`group flex items-center rounded ${active ? 'bg-brand/20 text-brand' : 'text-foreground/90 hover:bg-accent'}`}>
+                        <button
+                          className="min-w-0 flex-1 px-2 py-1.5 text-left text-xs"
+                          onClick={() => {
+                            if (active) { setToolMeta(null); setPendingCustomIc(null); return; }
+                            setPendingCustomIc(def);
+                            setToolMeta({ type: T.CUSTOM_IC, name: def.name, category: 'Active', posts: def.pins.length, defaults: { params: [], flags: def.pins.length } });
+                          }}
+                          title={def.description || def.name}
+                        >
+                          <span className="truncate">{def.name}</span>
+                        </button>
+                        <button
+                          className="hidden px-1.5 py-1 text-[10px] text-muted-foreground hover:text-destructive group-hover:block"
+                          title="Hapus custom IC"
+                          onClick={() => persistCustomIcDefs(customIcDefs.filter((d) => d.name !== def.name))}
+                        >×</button>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
               <div className="mt-2 rounded bg-muted/60 p-2 text-[10px] leading-relaxed text-muted-foreground">
                 <b className="text-foreground/90">Tips</b>
                 <br /><span className="text-brand">P</span> = quick add · <span className="text-brand">?</span> = shortcuts
@@ -2962,6 +3159,7 @@ export function CircuitSimulator() {
       <ComponentPalette open={paletteOpen} onOpenChange={setPaletteOpen} onPick={pickComponent} />
       <ShortcutsDialog open={shortcutsOpen} onOpenChange={setShortcutsOpen} />
       <McpDialog open={mcpOpen} onOpenChange={setMcpOpen} />
+      <CustomIcDialog open={customIcOpen} onOpenChange={setCustomIcOpen} onSave={saveCustomIcDef} />
 
       {/* scope add button for selection */}
       {selectedElm && !editOpen && !isProbeType(selectedElm.type) && (

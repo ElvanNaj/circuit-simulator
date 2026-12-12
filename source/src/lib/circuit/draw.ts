@@ -3,6 +3,7 @@
 // elements draw in world coordinates.
 
 import { T, F_CLOSED, F_PNP, F_CT, WF_AC, WF_SQUARE, WF_TRIANGLE, WF_SAWTOOTH, WF_PULSE } from './elements';
+import type { CustomIcDef } from './file-format';
 import { fmtValue } from './elements';
 import { CANVAS_PALETTES, type AppTheme, type CanvasPalette } from './theme';
 
@@ -28,6 +29,7 @@ export interface DrawOpt {
   current: number;
   showValues: boolean;
   nodeV: number; // absolute voltage at post0 (for sources/labels)
+  customIc?: CustomIcDef;
 }
 
 function base(opt: DrawOpt): string {
@@ -143,6 +145,10 @@ export function drawElement(
     case T.DAC: drawChipBox(ctx, posts, 'DAC', ['0', '1', '2', '3', 'OUT'], [0, 1, 2, 3], [4], opt); break;
     case T.TRANSFORMER: drawTransformer(ctx, posts, flags); break;
     case T.IC_DUMMY: drawGenericIc(ctx, posts); break;
+    case T.CUSTOM_IC:
+      if (opt.customIc) drawCustomIc(ctx, posts, opt.customIc, opt);
+      else drawGenericIc(ctx, posts);
+      break;
     case T.VOLTAGE: drawVoltageSource(ctx, posts[0], posts[1], flags, params, opt); break;
     case T.BATTERY_DC: drawBattery(ctx, posts[0], posts[1]); break;
     case T.CURRENT: drawCurrentSource(ctx, posts[0], posts[1]); break;
@@ -421,6 +427,85 @@ function icGeometry(posts: [number, number][]): IcGeom | null {
     halfH,
     offsets: posts.slice(0, 4).map((p) => (p[0] - cx) * vx + (p[1] - cy) * vy),
   };
+}
+
+function drawCustomIc(ctx: CanvasRenderingContext2D, posts: [number, number][], def: CustomIcDef, opt: DrawOpt) {
+  if (!def.pins.length || posts.length < def.pins.length) return;
+  // Recover top-left origin from the first pin.
+  const p0 = posts[0];
+  const pin0 = def.pins[0];
+  const ox = p0[0] - pin0.x;
+  const oy = p0[1] - pin0.y;
+  const x = ox;
+  const y = oy;
+  const w = def.width;
+  const h = def.height;
+
+  // body
+  ctx.beginPath();
+  ctx.rect(x, y, w, h);
+  ctx.save();
+  ctx.fillStyle = palette.body;
+  ctx.fill();
+  ctx.restore();
+  ctx.stroke();
+
+  // pin leads + labels
+  ctx.save();
+  ctx.fillStyle = base(opt);
+  ctx.font = '9px ui-monospace, SFMono-Regular, Menlo, monospace';
+  ctx.textBaseline = 'middle';
+  for (let i = 0; i < def.pins.length; i++) {
+    const pin = def.pins[i];
+    const post = posts[i];
+    if (!post) continue;
+    const px = ox + pin.x;
+    const py = oy + pin.y;
+    // lead from post to nearest point on box edge
+    let ex = px, ey = py;
+    if (px <= x) { ex = x; ey = py; }
+    else if (px >= x + w) { ex = x + w; ey = py; }
+    else if (py <= y) { ex = px; ey = y; }
+    else if (py >= y + h) { ex = px; ey = y + h; }
+    else {
+      // inside box (shouldn't happen) - snap to nearest edge
+      const dL = px - x, dR = x + w - px, dT = py - y, dB = y + h - py;
+      const m = Math.min(dL, dR, dT, dB);
+      if (m === dL) { ex = x; ey = py; }
+      else if (m === dR) { ex = x + w; ey = py; }
+      else if (m === dT) { ex = px; ey = y; }
+      else { ex = px; ey = y + h; }
+    }
+    line(ctx, [px, py], [ex, ey]);
+
+    // label inside box near edge
+    const name = pin.name || String(i + 1);
+    if (Math.abs(ex - x) < 0.5) { // left edge
+      ctx.textAlign = 'left';
+      ctx.fillText(name, x + 4, ey);
+    } else if (Math.abs(ex - (x + w)) < 0.5) { // right edge
+      ctx.textAlign = 'right';
+      ctx.fillText(name, x + w - 4, ey);
+    } else if (Math.abs(ey - y) < 0.5) { // top edge
+      ctx.textAlign = 'center';
+      ctx.fillText(name, ex, y + 8);
+    } else { // bottom edge
+      ctx.textAlign = 'center';
+      ctx.fillText(name, ex, y + h - 6);
+    }
+  }
+  // chip name centered
+  ctx.fillStyle = palette.value;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = '11px ui-monospace, SFMono-Regular, Menlo, monospace';
+  ctx.fillText(def.name || 'IC', x + w / 2, y + h / 2);
+  // small "custom" marker
+  ctx.fillStyle = palette.value;
+  ctx.globalAlpha = 0.7;
+  ctx.font = '8px ui-monospace, SFMono-Regular, Menlo, monospace';
+  ctx.fillText('CUSTOM', x + w / 2, y + h / 2 + 12);
+  ctx.restore();
 }
 
 function drawGenericIc(ctx: CanvasRenderingContext2D, posts: [number, number][]) {

@@ -44,6 +44,7 @@ pub const T_AMMETER: u32 = 35;
 pub const T_VOLTMETER: u32 = 36; // 1G-ohm shunt; shows voltage across it
 pub const T_OHMMETER: u32 = 37;  // 1A current source (+1G shunt); R = V/I
 pub const T_IC_DUMMY: u32 = 103; // editor-only 4-pin placeholder; no stamping
+pub const T_CUSTOM_IC: u32 = 105; // editor-only N-pin custom IC placeholder; post count in flags&0xFF
 
 // ---- flag bits ----
 pub const F_CLOSED: u32 = 1; // switch closed / logic input high / spark gap conducting
@@ -68,11 +69,11 @@ pub const WF_PULSE: u32 = 5;
 pub struct Elem {
     pub etype: u32,
     pub flags: u32,
-    pub posts: [[i32; 2]; 6],
+    pub posts: [[i32; 2]; 24],
     pub nposts: usize,
     pub p: [f64; 8],  // params
     pub s: [f64; 16], // state
-    pub nodes: [usize; 6], // node index per post (0 = ground)
+    pub nodes: [usize; 24], // node index per post (0 = ground)
     pub vs_base: i32, // first voltage-source index, -1 if none
     pub out: [f64; 8],
     pub flags_out: u32,
@@ -83,11 +84,11 @@ impl Elem {
         Elem {
             etype,
             flags,
-            posts: [[0, 0]; 6],
+            posts: [[0, 0]; 24],
             nposts: 0,
             p: [0.0; 8],
             s: [0.0; 16],
-            nodes: [0; 6],
+            nodes: [0; 24],
             vs_base: -1,
             out: [0.0; 8],
             flags_out: 0,
@@ -114,6 +115,10 @@ pub fn post_count(etype: u32, flags: u32) -> usize {
         }
         T_INVERTER | T_BUFFER => 2,
         T_DFF | T_IC_DUMMY => 4,  // clk, d, q, qbar / four placeholder pins
+        T_CUSTOM_IC => {
+            let n = (flags & 0xFF) as usize;
+            if n < 1 { 1 } else if n > 64 { 64 } else { n }
+        }
         T_ADC => 5,  // in, b0..b3
         T_DAC => 5,  // b0..b3, out
         _ => 2,

@@ -91,7 +91,7 @@ pub extern "C" fn sim_load(
         let etype = i32s[base] as u32;
         let flags = i32s[base + 1] as u32;
         let mut e = Elem::new(etype, flags);
-        e.nposts = post_count(etype, flags).min(6);
+        e.nposts = post_count(etype, flags).min(24);
         for j in 0..e.nposts {
             e.posts[j][0] = i32s[base + 2 + j * 2];
             e.posts[j][1] = i32s[base + 3 + j * 2];
